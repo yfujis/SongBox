@@ -19,6 +19,8 @@ import shutil
 import threading
 import time
 
+import config
+
 CLIP_EXTENSIONS = (".wav", ".mp4")
 DATE_IN_NAME = re.compile(r"_(\d{4})(\d{2})(\d{2})_\d{6}")
 
@@ -117,9 +119,9 @@ def main():
     from threshold_recorder import DEFAULT_ANIMAL, DEFAULT_OUTDIR
 
     p = argparse.ArgumentParser(description="Copy finished clips to another folder.")
-    p.add_argument("--to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
+    p.add_argument("--to",
                    help="Folder to copy clips into. With --animal, the folder with one "
-                        "subfolder per animal. Default: $SONGBOX_UPLOAD_TO, if set")
+                        "subfolder per animal. Default: upload_to in songbox.toml, if set")
     p.add_argument("--animal", default=DEFAULT_ANIMAL,
                    help="Copy this animal's clips (from SongBox/data/recordings/<animal>/) "
                         f"into <to>/<animal>/songbox/. Default: {DEFAULT_ANIMAL}")
@@ -132,15 +134,14 @@ def main():
                    help="Keep running and copy new clips as they appear.")
     p.add_argument("--interval", type=float, default=30.0,
                    help="Seconds between checks with --watch. Default: 30")
+    config.apply(p, aliases={"upload_to": "to"})
     args = p.parse_args()
     if not args.to:
-        p.error("say where to copy to with --to (or set $SONGBOX_UPLOAD_TO)")
+        p.error("say where to copy to with --to (or set upload_to in songbox.toml)")
     if args.animal:
         args.src = args.src or os.path.join(DEFAULT_OUTDIR, args.animal)
-        if args.animal == DEFAULT_ANIMAL and os.path.isdir(args.to):
-            os.makedirs(os.path.join(args.to, args.animal), exist_ok=True)
-        if not os.path.isdir(os.path.join(args.to, args.animal)):
-            raise SystemExit(f"There's no folder for {args.animal!r} in {args.to}.")
+        if not os.path.isdir(args.src):
+            raise SystemExit(f"No recordings for {args.animal!r} in {args.src}.")
         args.to = os.path.join(args.to, args.animal, "songbox")
     args.src = args.src or DEFAULT_OUTDIR
 

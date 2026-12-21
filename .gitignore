@@ -7,3 +7,6 @@ data/
 *.wav
 *.mp4
 *.part
+
+# Local settings (paths to private drives etc.); see songbox.example.toml.
+songbox.toml

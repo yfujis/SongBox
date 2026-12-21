@@ -11,6 +11,7 @@ Quick start (run these in the Pi's terminal, from this folder):
     arecord -l                                          # find the mic's card number
     uv run threshold_recorder.py --device plughw:1,0 --monitor   # watch levels
     uv run threshold_recorder.py --device plughw:1,0 --threshold -35 --animal NAME
+Defaults (animal, mic, upload folder, ...) can be set in SongBox/songbox.toml.
 Stop with Ctrl+C. Clips are saved in SongBox/data/recordings/NAME by default.
 """
 
@@ -29,10 +30,12 @@ import wave
 
 import numpy as np
 
+import config
+
 CHUNK_SECONDS = 0.05  # analyse the sound in 50 ms pieces
 SAMPLE_WIDTH = 2      # 16-bit audio
 # SongBox/data/recordings, wherever this script is run from.
-DEFAULT_ANIMAL = "_TestSongBox"
+DEFAULT_ANIMAL = "TestAnimal"
 DEFAULT_OUTDIR = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "recordings"))
 
@@ -63,15 +66,16 @@ def parse_args():
                    help="Name of the animal being recorded. Clips are kept on the Pi in "
                         "<outdir>/<animal>/ and uploaded to <upload-to>/<animal>/songbox/. "
                         f"Default: {DEFAULT_ANIMAL} (for tests)")
-    p.add_argument("--upload-to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
+    p.add_argument("--upload-to",
                    help="Folder with one subfolder per animal (e.g. on a mounted network "
                         "drive); clips are copied to <upload-to>/<animal>/songbox/<date>/ "
-                        "in the background. Default: $SONGBOX_UPLOAD_TO, if set")
+                        "in the background. Default: upload_to in songbox.toml, if set")
     p.add_argument("--delete-after-upload", action="store_true",
                    help="Delete clips from the Pi once they're copied to --upload-to.")
     p.add_argument("--monitor", action="store_true",
                    help="Only show live sound levels (no recording), "
                         "to help choose a threshold.")
+    config.apply(p)
     return p.parse_args()
 
 
@@ -149,13 +153,8 @@ def setup_animal(args):
                      "(or --upload-to '' to not upload).")
         from uploader import is_available
         os.makedirs(args.outdir, exist_ok=True)
-        animal_dir = os.path.join(args.upload_to, animal)
-        if is_available(args.outdir, args.upload_to) and animal == DEFAULT_ANIMAL:
-            os.makedirs(animal_dir, exist_ok=True)
-        # Don't create a new animal folder because of a typo in the name.
-        if is_available(args.outdir, args.upload_to) and not os.path.isdir(animal_dir):
-            sys.exit(f"There's no folder for {animal!r} in {args.upload_to}.\n"
-                     "Check the name (capitals matter), or create the folder first.")
+        if is_available(args.outdir, args.upload_to):
+            os.makedirs(os.path.join(args.upload_to, animal, "songbox"), exist_ok=True)
         args.upload_dest = os.path.join(args.upload_to, animal, "songbox")
     return prefix
 

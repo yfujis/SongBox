@@ -1,0 +1,35 @@
+# SongBox settings for this machine.
+#
+# Copy this file to songbox.toml (in the same folder) and edit it:
+#     cp songbox.example.toml songbox.toml
+# songbox.toml is listed in .gitignore, so it is never shared on GitHub; keep
+# private things such as network drive paths there, not in the code.
+#
+# Each setting replaces a built-in default. Names match the command-line
+# options (--upload-to is upload_to), and an option given on the command line
+# still wins. Remove the "#" in front of a line to use it.
+
+# Animal being recorded when --animal isn't given. Its folder in upload_to is
+# created if it doesn't exist yet, so check the spelling.
+# animal = "TestAnimal"
+
+# Folder with one subfolder per animal, e.g. on a mounted network drive.
+# Clips are copied to <upload_to>/<animal>/songbox/<date>/.
+# upload_to = "/mnt/drive/Subjects"
+
+# Delete clips from the Pi once they have been copied to upload_to.
+# delete_after_upload = false
+
+# Microphone (see `arecord -l`) and loudness (dBFS) that starts a recording.
+# device = "plughw:CARD=Microphone,DEV=0"
+# threshold = -35.0
+
+# Seconds of sound kept before and after the loud part.
+# pre = 1.0
+# post = 2.0
+
+# Video (av_recorder.py only).
+# size = "1280x720"
+# fps = 30
+# color = false
+# stream_port = 8000

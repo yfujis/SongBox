@@ -16,6 +16,7 @@ so stop camera_stream.py first).
 Quick start (run these in the Pi's terminal, from this folder):
     uv run av_recorder.py --monitor          # watch levels, pick a threshold
     uv run av_recorder.py --threshold -35 --animal NAME
+Defaults (animal, mic, upload folder, ...) can be set in SongBox/songbox.toml.
 Stop with Ctrl+C. Clips are saved in SongBox/data/recordings/NAME by default.
 """
 
@@ -35,6 +36,7 @@ from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder, JpegEncoder
 from picamera2.outputs import FileOutput, Output, PyavOutput
 
+import config
 from threshold_recorder import (CHUNK_SECONDS, DEFAULT_ANIMAL, DEFAULT_OUTDIR, SAMPLE_WIDTH,
                                 level_dbfs, meter, read_exactly, setup_animal, start_upload, write_wav)
 
@@ -72,15 +74,16 @@ def parse_args():
                    help="Name of the animal being recorded. Clips are kept on the Pi in "
                         "<outdir>/<animal>/ and uploaded to <upload-to>/<animal>/songbox/. "
                         f"Default: {DEFAULT_ANIMAL} (for tests)")
-    p.add_argument("--upload-to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
+    p.add_argument("--upload-to",
                    help="Folder with one subfolder per animal (e.g. on a mounted network "
                         "drive); clips are copied to <upload-to>/<animal>/songbox/<date>/ "
-                        "in the background. Default: $SONGBOX_UPLOAD_TO, if set")
+                        "in the background. Default: upload_to in songbox.toml, if set")
     p.add_argument("--delete-after-upload", action="store_true",
                    help="Delete clips from the Pi once they're copied to --upload-to.")
     p.add_argument("--monitor", action="store_true",
                    help="Only show live sound levels (no recording), "
                         "to help choose a threshold.")
+    config.apply(p)
     return p.parse_args()
 
 

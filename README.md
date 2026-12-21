@@ -8,6 +8,7 @@ microphone and a Pi camera (Camera Module 3 Wide NoIR).
 | `code/songbox/av_recorder.py` | Records a WAV and an MP4 (video + audio) whenever it hears a sound, with a live view at `http://<pi>:8000/` |
 | `code/songbox/threshold_recorder.py` | Audio-only version |
 | `code/songbox/camera_stream.py` | Live camera view only |
+| `code/songbox/config.py` | Reads local settings from `songbox.toml` |
 | `code/songbox/uploader.py` | Copies finished clips to another folder, e.g. a network drive |
 
 Only one program can use the camera at a time.
@@ -37,9 +38,37 @@ uv run av_recorder.py --threshold -25 --animal BirdA   # record one animal
 ```
 
 Clips go to `data/recordings/<animal>/` and are named `<animal>_<host>_<time>`.
-Without `--animal`, the animal is `_TestSongBox`, for tests.
+Without `--animal`, the animal is `TestAnimal` (or the `animal` set in
+[`songbox.toml`](#settings-file)).
 
 Run any script with `--help` to see all options.
+
+## Settings file
+
+Settings that belong to this machine (which animal, where the network drive
+is, which microphone, ...) go in `songbox.toml` in the top SongBox folder.
+That file is in `.gitignore`, so it stays on the Pi and is never pushed to
+GitHub. Start from the example, which lists every setting:
+
+```sh
+cp songbox.example.toml songbox.toml
+nano songbox.toml
+```
+
+For example:
+
+```toml
+animal = "BirdA"
+upload_to = "/mnt/research/Subjects"
+device = "plughw:CARD=Microphone,DEV=0"
+threshold = -25.0
+```
+
+Setting names match the command-line options (`--upload-to` is `upload_to`).
+Values in `songbox.toml` replace the built-in defaults, and options typed on the
+command line still win, so `uv run av_recorder.py --animal BirdB` records BirdB
+for that run only. To use a settings file somewhere else, set
+`SONGBOX_CONFIG=/path/to/file.toml`.
 
 ## Saving to a network drive
 
@@ -60,17 +89,17 @@ unavailable the recorder prints a warning and catches up once it's back.
    sudo systemctl daemon-reload && sudo mount /mnt/research && ls /mnt/research
    ```
 
-2. Record with `--upload-to`, or set it once for every run:
+2. Set `upload_to = "/mnt/research/Subjects"` in `songbox.toml` (see
+   [Settings file](#settings-file)), or give it for one run:
 
    ```sh
    uv run av_recorder.py --threshold -25 --animal BirdA --upload-to /mnt/research/Subjects
-   echo 'export SONGBOX_UPLOAD_TO=/mnt/research/Subjects' >> ~/.bashrc
    ```
 
-   The animal's folder (`/mnt/research/Subjects/BirdA`) must already exist, so a
-   typo in the name doesn't create a stray folder; only `_TestSongBox` is
-   created automatically. Its `songbox` subfolder is created as needed.
+   The animal's folder (`/mnt/research/Subjects/BirdA/songbox`) is created if it
+   doesn't exist yet, so check the spelling (capitals matter) to avoid
+   creating a stray folder.
    Add `--delete-after-upload` to free space on the Pi once each copy is verified.
-   To copy clips recorded earlier:
-   `uv run uploader.py --to /mnt/research/Subjects --animal BirdA`.
+   To copy clips recorded earlier: `uv run uploader.py --animal BirdA`
+   (it uses `upload_to` from `songbox.toml`, or add `--to FOLDER`).
 
