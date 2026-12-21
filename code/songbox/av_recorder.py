@@ -38,7 +38,8 @@ from picamera2.outputs import FileOutput, Output, PyavOutput
 
 import config
 from threshold_recorder import (CHUNK_SECONDS, DEFAULT_ANIMAL, DEFAULT_OUTDIR, SAMPLE_WIDTH,
-                                level_dbfs, meter, read_exactly, setup_animal, start_upload, write_wav)
+                                level_dbfs, meter, print_summary, read_exactly, setup_animal,
+                                start_upload, write_wav)
 
 
 def parse_args():
@@ -291,11 +292,10 @@ def main():
         print(f"Monitoring {args.device}. The | marks the threshold "
               f"({args.threshold:g} dBFS). Press Ctrl+C to stop.\n")
     else:
-        print(f"Listening on {args.device}. Recording audio + video when louder than "
-              f"{args.threshold:g} dBFS. Saving to {args.outdir}")
+        extra = [("Recording", f"audio + video ({args.size}, {args.fps} fps)")]
         if args.stream_port:
-            print(f"Live view: http://{socket.gethostname()}.local:{args.stream_port}/")
-        print("Press Ctrl+C to stop.\n", flush=True)
+            extra.append(("Live view", f"http://{socket.gethostname()}.local:{args.stream_port}/"))
+        print_summary(args, extra)
 
     # Each entry is (audio bytes, monotonic time the chunk arrived).
     ring = collections.deque(maxlen=pre_chunks)

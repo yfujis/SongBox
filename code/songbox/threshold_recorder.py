@@ -165,8 +165,6 @@ def start_upload(args):
     if not args.upload_dest:
         return lambda: None
     from uploader import start_uploader
-    print(f"Copying clips to {args.upload_dest}"
-          + (" and deleting them from the Pi" if args.delete_after_upload else ""))
     stop = start_uploader(args.outdir, args.upload_dest, delete=args.delete_after_upload)
 
     def finish():
@@ -177,6 +175,27 @@ def start_upload(args):
         print("Copying the last clips...", flush=True)
         stop()
     return finish
+
+def print_summary(args, extra=()):
+    """Show where clips will go, so it can be checked before recording starts."""
+    rows = [("Animal", args.animal), ("Saving to", args.outdir)]
+    if args.upload_dest:
+        from uploader import is_available
+        rows.append(("Uploading to", args.upload_dest))
+        if not is_available(args.outdir, args.upload_dest):
+            rows.append(("", "WARNING: drive not connected; will copy once it's back"))
+        if args.delete_after_upload:
+            rows.append(("", "(clips are deleted from the Pi once copied)"))
+    else:
+        rows.append(("Uploading to", "nowhere (no upload_to set)"))
+    rows += [("Microphone", args.device), ("Threshold", f"{args.threshold:g} dBFS"), *extra]
+    line = "=" * 60
+    print(line)
+    for name, value in rows:
+        print(f"  {name + ':' if name else '':<14}{value}")
+    print(line)
+    print("Press Ctrl+C to stop.\n", flush=True)
+
 
 def main():
     args = parse_args()
@@ -206,9 +225,7 @@ def main():
         print(f"Monitoring {args.device}. The | marks the threshold "
               f"({args.threshold:g} dBFS). Press Ctrl+C to stop.\n")
     else:
-        print(f"Listening on {args.device}. Recording when louder than "
-              f"{args.threshold:g} dBFS. Saving to {args.outdir}")
-        print("Press Ctrl+C to stop.\n", flush=True)
+        print_summary(args, [("Recording", "audio only")])
 
     ring = collections.deque(maxlen=pre_chunks)  # audio from just before a trigger
     clip = []
