@@ -12,20 +12,25 @@ Quick start (run these in the Pi's terminal, from this folder):
     uv run threshold_recorder.py --device plughw:1,0 --monitor   # watch levels
     uv run threshold_recorder.py --device plughw:1,0 --threshold -35 --animal NAME
 Defaults (animal, mic, upload folder, ...) can be set in SongBox/songbox.toml.
-Stop with Ctrl+C. Clips are saved in SongBox/data/recordings/NAME by default.
+Stop with q (or Ctrl+C); a clip in progress is saved first.
+Clips are saved in SongBox/data/recordings/NAME by default.
 """
 
 import argparse
+import atexit
 import collections
 import datetime as dt
 import math
 import os
+import select
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import termios
 import threading
+import tty
 import wave
 
 import numpy as np
@@ -159,6 +164,72 @@ def setup_animal(args):
     return prefix
 
 
+STOP_KEY = "q"
+
+
+def watch_stop_key(stop):
+    """Set `stop` when STOP_KEY is pressed (no Enter needed)."""
+    if not sys.stdin.isatty():
+        return
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+
+    def restore():
+        try:
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        except termios.error:
+            pass  # the terminal was closed
+
+    atexit.register(restore)
+    tty.setcbreak(fd)  # read single keys; Ctrl+C still works
+
+    def watch():
+        while not stop.is_set():
+            ready, _, _ = select.select([fd], [], [], 0.2)
+            if ready and os.read(fd, 1).decode(errors="ignore").lower() == STOP_KEY:
+                stop.set()
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
+def handle_stop_signals():
+    """Make the stop key, Ctrl+C, `kill` and closing the terminal ask the
+    recorder to stop, rather than interrupting it, so a clip in progress is
+    always saved. Returns an Event that is set once a stop has been asked for."""
+    stop = threading.Event()
+
+    def handler(signum, frame):
+        if signum == signal.SIGHUP:
+            # The terminal is gone; printing to it would fail and abort saving.
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.dup2(devnull, sys.stderr.fileno())
+        stop.set()
+
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, handler)
+    watch_stop_key(stop)
+    return stop
+
+
+def start_mic(args):
+    cmd = ["arecord", "-q", "-D", args.device, "-f", "S16_LE",
+           "-r", str(args.rate), "-c", "1", "-t", "raw"]
+    # In its own session, so Ctrl+C reaches only us; we stop the mic ourselves
+    # after reading the last of the audio.
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True)
+
+
+def wait_for_saves():
+    """Wait for clips that are still being written in the background."""
+    others = [t for t in threading.enumerate()
+              if t is not threading.current_thread() and not t.daemon]
+    if others:
+        print("Finishing saving clips...", flush=True)
+    for t in others:
+        t.join()
+
+
 def start_upload(args):
     """Start copying clips to args.upload_dest in the background, if it's set.
     Returns a function to call when stopping."""
@@ -169,9 +240,7 @@ def start_upload(args):
 
     def finish():
         # Let clips that are still being saved finish, then do a last copy.
-        for t in threading.enumerate():
-            if t is not threading.current_thread() and not t.daemon:
-                t.join(60)
+        wait_for_saves()
         print("Copying the last clips...", flush=True)
         stop()
     return finish
@@ -194,7 +263,7 @@ def print_summary(args, extra=()):
     for name, value in rows:
         print(f"  {name + ':' if name else '':<14}{value}")
     print(line)
-    print("Press Ctrl+C to stop.\n", flush=True)
+    print(f"Press {STOP_KEY} to stop (Ctrl+C also works).\n", flush=True)
 
 
 def main():
@@ -205,25 +274,21 @@ def main():
     min_chunks = max(1, round(args.min_length / CHUNK_SECONDS))
     max_chunks = max(1, round(args.max_length / CHUNK_SECONDS))
     prefix = socket.gethostname()
+    stop = handle_stop_signals()
 
     if not args.monitor:
         prefix = setup_animal(args)
         os.makedirs(args.outdir, exist_ok=True)
         finish_upload = start_upload(args)
 
-    # Stop cleanly (and save any clip in progress) on Ctrl+C or `kill`.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-
-    cmd = ["arecord", "-q", "-D", args.device, "-f", "S16_LE",
-           "-r", str(args.rate), "-c", "1", "-t", "raw"]
     try:
-        mic = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        mic = start_mic(args)
     except FileNotFoundError:
         sys.exit("`arecord` isn't installed. Run: sudo apt install -y alsa-utils")
 
     if args.monitor:
         print(f"Monitoring {args.device}. The | marks the threshold "
-              f"({args.threshold:g} dBFS). Press Ctrl+C to stop.\n")
+              f"({args.threshold:g} dBFS). Press {STOP_KEY} to stop.\n")
     else:
         print_summary(args, [("Recording", "audio only")])
 
@@ -244,9 +309,11 @@ def main():
         clip, recording, active_chunks, quiet_run = [], False, 0, 0
 
     try:
-        while True:
+        while not stop.is_set():
             chunk = read_exactly(mic.stdout, chunk_bytes)
             if len(chunk) < chunk_bytes:
+                if stop.is_set():
+                    break
                 print("\nThe microphone stopped sending audio.")
                 print("Check it's plugged in, and that --device matches "
                       "`arecord -l` (card 1 -> plughw:1,0).")
@@ -282,18 +349,14 @@ def main():
                     if free_mb < 500:
                         print(f"  WARNING: only {free_mb:.0f} MB of space left "
                               "on the Pi.", flush=True)
-    except KeyboardInterrupt:
-        pass
     finally:
-        # `uv run` passes Ctrl+C on to us as well, so a second one can arrive;
-        # don't let it interrupt saving the last clip.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
         if recording and clip:
-            print()
+            print("\nStopping; saving the clip in progress...", flush=True)
             finish_clip()
         mic.terminate()
         if not args.monitor:
             finish_upload()
+            wait_for_saves()
         print("\nStopped.")
 
 

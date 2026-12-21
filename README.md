@@ -41,6 +41,10 @@ Clips go to `data/recordings/<animal>/` and are named `<animal>_<host>_<time>`.
 Without `--animal`, the animal is `TestAnimal` (or the `animal` set in
 [`songbox.toml`](#settings-file)).
 
+Press `q` to stop a recorder (Ctrl+C also works). A clip that is still being
+recorded is saved first, and so is one in progress when the terminal is closed
+or the program is stopped with `kill`.
+
 Run any script with `--help` to see all options.
 
 ## Settings file

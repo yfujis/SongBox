@@ -17,7 +17,8 @@ Quick start (run these in the Pi's terminal, from this folder):
     uv run av_recorder.py --monitor          # watch levels, pick a threshold
     uv run av_recorder.py --threshold -35 --animal NAME
 Defaults (animal, mic, upload folder, ...) can be set in SongBox/songbox.toml.
-Stop with Ctrl+C. Clips are saved in SongBox/data/recordings/NAME by default.
+Stop with q (or Ctrl+C); a clip in progress is saved first.
+Clips are saved in SongBox/data/recordings/NAME by default.
 """
 
 import argparse
@@ -25,7 +26,6 @@ import collections
 import datetime as dt
 import os
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -38,8 +38,9 @@ from picamera2.outputs import FileOutput, Output, PyavOutput
 
 import config
 from threshold_recorder import (CHUNK_SECONDS, DEFAULT_ANIMAL, DEFAULT_OUTDIR, SAMPLE_WIDTH,
-                                level_dbfs, meter, print_summary, read_exactly, setup_animal,
-                                start_upload, write_wav)
+                                STOP_KEY, handle_stop_signals, level_dbfs, meter, print_summary,
+                                read_exactly, setup_animal, start_mic, start_upload,
+                                wait_for_saves, write_wav)
 
 
 def parse_args():
@@ -262,8 +263,7 @@ def main():
     except ValueError:
         sys.exit("--size must look like 1280x720")
 
-    # Stop cleanly (and save any clip in progress) on Ctrl+C or `kill`.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    stop = handle_stop_signals()
 
     camera = None
     if not args.monitor:
@@ -277,12 +277,10 @@ def main():
                      "Check `rpicam-hello --list-cameras`, and that no other program "
                      "(like camera_stream.py) is using it.")
         # Let the exposure settle and the video buffer fill before listening.
-        time.sleep(args.pre + 1.0)
+        stop.wait(args.pre + 1.0)
 
-    cmd = ["arecord", "-q", "-D", args.device, "-f", "S16_LE",
-           "-r", str(args.rate), "-c", "1", "-t", "raw"]
     try:
-        mic = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+        mic = start_mic(args)
     except FileNotFoundError:
         if camera:
             camera.close()
@@ -290,7 +288,7 @@ def main():
 
     if args.monitor:
         print(f"Monitoring {args.device}. The | marks the threshold "
-              f"({args.threshold:g} dBFS). Press Ctrl+C to stop.\n")
+              f"({args.threshold:g} dBFS). Press {STOP_KEY} to stop.\n")
     else:
         extra = [("Recording", f"audio + video ({args.size}, {args.fps} fps)")]
         if args.stream_port:
@@ -326,10 +324,12 @@ def main():
         clip, recording, active_chunks, quiet_run, video_tmp = [], False, 0, 0, None
 
     try:
-        while True:
+        while not stop.is_set():
             chunk = read_exactly(mic.stdout, chunk_bytes)
             arrived = time.monotonic()
             if len(chunk) < chunk_bytes:
+                if stop.is_set():
+                    break
                 print("\nThe microphone stopped sending audio.")
                 print("Check it's plugged in, and that --device matches `arecord -l`.")
                 break
@@ -367,19 +367,15 @@ def main():
                     if free_mb < 500:
                         print(f"  WARNING: only {free_mb:.0f} MB of space left "
                               "on the Pi.", flush=True)
-    except KeyboardInterrupt:
-        pass
     finally:
-        # `uv run` passes Ctrl+C on to us as well, so a second one can arrive;
-        # don't let it interrupt saving and shutting down the camera.
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
         if recording and clip:
-            print()
+            print("\nStopping; saving the clip in progress...", flush=True)
             finish_clip()
         mic.terminate()
         if camera:
             camera.close()
             finish_upload()
+            wait_for_saves()
         print("\nStopped.")
 
 
