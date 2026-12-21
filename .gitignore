@@ -1,3 +1,9 @@
 /data/recordings/
 .venv/
 __pycache__/
+
+# Recordings are personal; never commit them, wherever they are saved.
+data/
+*.wav
+*.mp4
+*.part
