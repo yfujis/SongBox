@@ -1,0 +1,17 @@
+[project]
+name = "songbox"
+version = "0.1.0"
+description = "Sound-triggered audio and video recorder for the SongBox Raspberry Pi"
+readme = "README.md"
+requires-python = ">=3.13"
+# The camera and audio libraries come from Raspberry Pi OS, not PyPI:
+#   sudo apt install -y python3-picamera2 python3-av python3-numpy ffmpeg alsa-utils
+# The .venv is created with --system-site-packages so it can see them. Don't add
+# numpy, av or picamera2 here: PyPI copies would shadow the versions that
+# libcamera and picamera2 were built against.
+dependencies = []
+
+[tool.uv]
+# Only the system Python can load the apt-installed libcamera bindings.
+python-preference = "only-system"
+package = false
