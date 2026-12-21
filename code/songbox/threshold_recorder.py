@@ -10,8 +10,8 @@ recording until it has been quiet for a couple of seconds.
 Quick start (run these in the Pi's terminal, from this folder):
     arecord -l                                          # find the mic's card number
     uv run threshold_recorder.py --device plughw:1,0 --monitor   # watch levels
-    uv run threshold_recorder.py --device plughw:1,0 --threshold -35
-Stop with Ctrl+C. Clips are saved in SongBox/data/recordings by default.
+    uv run threshold_recorder.py --device plughw:1,0 --threshold -35 --animal NAME
+Stop with Ctrl+C. Clips are saved in SongBox/data/recordings/NAME by default.
 """
 
 import argparse
@@ -32,6 +32,7 @@ import numpy as np
 CHUNK_SECONDS = 0.05  # analyse the sound in 50 ms pieces
 SAMPLE_WIDTH = 2      # 16-bit audio
 # SongBox/data/recordings, wherever this script is run from.
+DEFAULT_ANIMAL = "_TestSongBox"
 DEFAULT_OUTDIR = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "data", "recordings"))
 
@@ -56,10 +57,16 @@ def parse_args():
     p.add_argument("--max-length", type=float, default=300.0,
                    help="Start a new file after this many seconds. Default: 300")
     p.add_argument("--outdir", default=DEFAULT_OUTDIR,
-                   help="Folder to save clips in. Default: SongBox/data/recordings")
+                   help="Folder to save clips in on the Pi. "
+                        "Default: SongBox/data/recordings/<animal>")
+    p.add_argument("--animal", default=DEFAULT_ANIMAL,
+                   help="Name of the animal being recorded. Clips are kept on the Pi in "
+                        "<outdir>/<animal>/ and uploaded to <upload-to>/<animal>/songbox/. "
+                        f"Default: {DEFAULT_ANIMAL} (for tests)")
     p.add_argument("--upload-to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
-                   help="Also copy clips to this folder (e.g. a mounted network "
-                        "drive) in the background. Default: $SONGBOX_UPLOAD_TO, if set")
+                   help="Folder with one subfolder per animal (e.g. on a mounted network "
+                        "drive); clips are copied to <upload-to>/<animal>/songbox/<date>/ "
+                        "in the background. Default: $SONGBOX_UPLOAD_TO, if set")
     p.add_argument("--delete-after-upload", action="store_true",
                    help="Delete clips from the Pi once they're copied to --upload-to.")
     p.add_argument("--monitor", action="store_true",
@@ -123,15 +130,45 @@ def save_clip(chunks, start_time, rate, outdir, prefix):
     print(f"  saved {name} ({seconds:.1f} s)", flush=True)
 
 
+def setup_animal(args):
+    """Work out where clips for this animal go, and check the upload folder.
+    Sets args.outdir and args.upload_dest; returns the file name prefix."""
+    prefix = socket.gethostname()
+    args.upload_dest = None
+    animal = args.animal
+    if animal is not None:
+        animal = animal.strip()
+        if not animal or animal.startswith(".") or any(c in animal for c in "/\\:"):
+            sys.exit(f"--animal {args.animal!r} isn't a usable folder name.")
+        if args.outdir == DEFAULT_OUTDIR:
+            args.outdir = os.path.join(DEFAULT_OUTDIR, animal)
+        prefix = f"{animal}_{prefix}"
+    if args.upload_to:
+        if animal is None:
+            sys.exit("Uploading needs to know which animal this is: add --animal NAME "
+                     "(or --upload-to '' to not upload).")
+        from uploader import is_available
+        os.makedirs(args.outdir, exist_ok=True)
+        animal_dir = os.path.join(args.upload_to, animal)
+        if is_available(args.outdir, args.upload_to) and animal == DEFAULT_ANIMAL:
+            os.makedirs(animal_dir, exist_ok=True)
+        # Don't create a new animal folder because of a typo in the name.
+        if is_available(args.outdir, args.upload_to) and not os.path.isdir(animal_dir):
+            sys.exit(f"There's no folder for {animal!r} in {args.upload_to}.\n"
+                     "Check the name (capitals matter), or create the folder first.")
+        args.upload_dest = os.path.join(args.upload_to, animal, "songbox")
+    return prefix
+
+
 def start_upload(args):
-    """Start copying clips to --upload-to in the background, if it's set.
+    """Start copying clips to args.upload_dest in the background, if it's set.
     Returns a function to call when stopping."""
-    if not args.upload_to:
+    if not args.upload_dest:
         return lambda: None
     from uploader import start_uploader
-    print(f"Copying clips to {args.upload_to}"
+    print(f"Copying clips to {args.upload_dest}"
           + (" and deleting them from the Pi" if args.delete_after_upload else ""))
-    stop = start_uploader(args.outdir, args.upload_to, delete=args.delete_after_upload)
+    stop = start_uploader(args.outdir, args.upload_dest, delete=args.delete_after_upload)
 
     def finish():
         # Let clips that are still being saved finish, then do a last copy.
@@ -141,7 +178,6 @@ def start_upload(args):
         print("Copying the last clips...", flush=True)
         stop()
     return finish
-
 
 def main():
     args = parse_args()
@@ -153,6 +189,7 @@ def main():
     prefix = socket.gethostname()
 
     if not args.monitor:
+        prefix = setup_animal(args)
         os.makedirs(args.outdir, exist_ok=True)
         finish_upload = start_upload(args)
 

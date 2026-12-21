@@ -33,15 +33,19 @@ Don't `uv add` numpy, av or picamera2 — use the apt versions.
 ```sh
 cd code/songbox
 uv run av_recorder.py --monitor          # watch sound levels to pick a threshold
-uv run av_recorder.py --threshold -25    # record; clips go to data/recordings
+uv run av_recorder.py --threshold -25 --animal BirdA   # record one animal
 ```
+
+Clips go to `data/recordings/<animal>/` and are named `<animal>_<host>_<time>`.
+Without `--animal`, the animal is `_TestSongBox`, for tests.
 
 Run any script with `--help` to see all options.
 
 ## Saving to a network drive
 
-Clips are always saved on the Pi first, then copied in the background into one
-folder per day, so a network outage never loses a recording. If the drive is
+Clips are always saved on the Pi first, then copied in the background to
+`<upload-to>/<animal>/songbox/<date>/`, where `<upload-to>` holds one folder
+per animal, so a network outage never loses a recording. If the drive is
 unavailable the recorder prints a warning and catches up once it's back.
 
 1. Mount the share (Windows `\\SERVER\SHARE` becomes `//SERVER/SHARE`).
@@ -59,10 +63,14 @@ unavailable the recorder prints a warning and catches up once it's back.
 2. Record with `--upload-to`, or set it once for every run:
 
    ```sh
-   uv run av_recorder.py --threshold -25 --upload-to /mnt/research/SongBox
-   echo 'export SONGBOX_UPLOAD_TO=/mnt/research/SongBox' >> ~/.bashrc
+   uv run av_recorder.py --threshold -25 --animal BirdA --upload-to /mnt/research/Subjects
+   echo 'export SONGBOX_UPLOAD_TO=/mnt/research/Subjects' >> ~/.bashrc
    ```
 
+   The animal's folder (`/mnt/research/Subjects/BirdA`) must already exist, so a
+   typo in the name doesn't create a stray folder; only `_TestSongBox` is
+   created automatically. Its `songbox` subfolder is created as needed.
    Add `--delete-after-upload` to free space on the Pi once each copy is verified.
-   To copy clips recorded earlier: `uv run uploader.py --to /mnt/research/SongBox`.
+   To copy clips recorded earlier:
+   `uv run uploader.py --to /mnt/research/Subjects --animal BirdA`.
 

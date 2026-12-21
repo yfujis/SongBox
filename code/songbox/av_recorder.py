@@ -15,8 +15,8 @@ so stop camera_stream.py first).
 
 Quick start (run these in the Pi's terminal, from this folder):
     uv run av_recorder.py --monitor          # watch levels, pick a threshold
-    uv run av_recorder.py --threshold -35
-Stop with Ctrl+C. Clips are saved in SongBox/data/recordings by default.
+    uv run av_recorder.py --threshold -35 --animal NAME
+Stop with Ctrl+C. Clips are saved in SongBox/data/recordings/NAME by default.
 """
 
 import argparse
@@ -35,8 +35,8 @@ from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder, JpegEncoder
 from picamera2.outputs import FileOutput, Output, PyavOutput
 
-from threshold_recorder import (CHUNK_SECONDS, DEFAULT_OUTDIR, SAMPLE_WIDTH, level_dbfs, meter,
-                                read_exactly, start_upload, write_wav)
+from threshold_recorder import (CHUNK_SECONDS, DEFAULT_ANIMAL, DEFAULT_OUTDIR, SAMPLE_WIDTH,
+                                level_dbfs, meter, read_exactly, setup_animal, start_upload, write_wav)
 
 
 def parse_args():
@@ -59,7 +59,8 @@ def parse_args():
     p.add_argument("--max-length", type=float, default=300.0,
                    help="Start a new file after this many seconds. Default: 300")
     p.add_argument("--outdir", default=DEFAULT_OUTDIR,
-                   help="Folder to save clips in. Default: SongBox/data/recordings")
+                   help="Folder to save clips in on the Pi. "
+                        "Default: SongBox/data/recordings/<animal>")
     p.add_argument("--size", default="1280x720",
                    help="Video size WIDTHxHEIGHT. Default: 1280x720")
     p.add_argument("--fps", type=int, default=30, help="Video frame rate. Default: 30")
@@ -67,9 +68,14 @@ def parse_args():
                    help="Record in color (default is grayscale).")
     p.add_argument("--stream-port", type=int, default=8000,
                    help="Port for the live view web page; 0 turns it off. Default: 8000")
+    p.add_argument("--animal", default=DEFAULT_ANIMAL,
+                   help="Name of the animal being recorded. Clips are kept on the Pi in "
+                        "<outdir>/<animal>/ and uploaded to <upload-to>/<animal>/songbox/. "
+                        f"Default: {DEFAULT_ANIMAL} (for tests)")
     p.add_argument("--upload-to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
-                   help="Also copy clips to this folder (e.g. a mounted network "
-                        "drive) in the background. Default: $SONGBOX_UPLOAD_TO, if set")
+                   help="Folder with one subfolder per animal (e.g. on a mounted network "
+                        "drive); clips are copied to <upload-to>/<animal>/songbox/<date>/ "
+                        "in the background. Default: $SONGBOX_UPLOAD_TO, if set")
     p.add_argument("--delete-after-upload", action="store_true",
                    help="Delete clips from the Pi once they're copied to --upload-to.")
     p.add_argument("--monitor", action="store_true",
@@ -257,6 +263,7 @@ def main():
 
     camera = None
     if not args.monitor:
+        prefix = setup_animal(args)
         os.makedirs(args.outdir, exist_ok=True)
         finish_upload = start_upload(args)
         try:

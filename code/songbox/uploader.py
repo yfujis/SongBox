@@ -6,10 +6,10 @@ Recordings are always saved on the Pi first, so nothing is lost if the network
 drive is unavailable; anything not yet copied is picked up on the next pass.
 Clips are filed into one subfolder per day, e.g. <dest>/2026-12-21/.
 
-Usually this runs inside the recorders (their --upload-to option), but it can
-also be run on its own, e.g. to copy older recordings:
-    uv run uploader.py --to /mnt/research/SongBox            # copy once
-    uv run uploader.py --to /mnt/research/SongBox --watch    # keep copying
+Usually this runs inside the recorders (their --upload-to and --animal
+options), but it can also be run on its own, e.g. to copy older recordings:
+    uv run uploader.py --to /mnt/drive/Subjects --animal NAME           # copy once
+    uv run uploader.py --to /mnt/drive/Subjects --animal NAME --watch   # keep copying
 """
 
 import argparse
@@ -42,9 +42,13 @@ def destination_for(name, dest):
 
 
 def is_available(src, dest):
-    """True if `dest` exists and is on a different drive from `src`. If the
-    network drive isn't connected, its mount folder is just an empty folder on
-    the Pi's own card, and copying there would only waste space."""
+    """True if `dest` (or, if it doesn't exist yet, its nearest existing parent
+    folder) is on a different drive from `src`. If the network drive isn't
+    connected, its mount folder is just an empty folder on the Pi's own card,
+    and copying there would only waste space."""
+    dest = os.path.abspath(dest)
+    while not os.path.exists(dest) and os.path.dirname(dest) != dest:
+        dest = os.path.dirname(dest)
     try:
         return os.stat(dest).st_dev != os.stat(src).st_dev
     except OSError:
@@ -110,12 +114,18 @@ def start_uploader(src, dest, interval=30.0, delete=False):
 
 
 def main():
-    from threshold_recorder import DEFAULT_OUTDIR
+    from threshold_recorder import DEFAULT_ANIMAL, DEFAULT_OUTDIR
 
     p = argparse.ArgumentParser(description="Copy finished clips to another folder.")
-    p.add_argument("--to", required=True, help="Folder to copy clips into.")
-    p.add_argument("--from", dest="src", default=DEFAULT_OUTDIR,
-                   help="Folder with the recordings. Default: SongBox/data/recordings")
+    p.add_argument("--to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
+                   help="Folder to copy clips into. With --animal, the folder with one "
+                        "subfolder per animal. Default: $SONGBOX_UPLOAD_TO, if set")
+    p.add_argument("--animal", default=DEFAULT_ANIMAL,
+                   help="Copy this animal's clips (from SongBox/data/recordings/<animal>/) "
+                        f"into <to>/<animal>/songbox/. Default: {DEFAULT_ANIMAL}")
+    p.add_argument("--from", dest="src",
+                   help="Folder with the recordings. "
+                        "Default: SongBox/data/recordings[/<animal>]")
     p.add_argument("--delete", action="store_true",
                    help="Delete each clip from the Pi once it has been copied.")
     p.add_argument("--watch", action="store_true",
@@ -123,6 +133,16 @@ def main():
     p.add_argument("--interval", type=float, default=30.0,
                    help="Seconds between checks with --watch. Default: 30")
     args = p.parse_args()
+    if not args.to:
+        p.error("say where to copy to with --to (or set $SONGBOX_UPLOAD_TO)")
+    if args.animal:
+        args.src = args.src or os.path.join(DEFAULT_OUTDIR, args.animal)
+        if args.animal == DEFAULT_ANIMAL and os.path.isdir(args.to):
+            os.makedirs(os.path.join(args.to, args.animal), exist_ok=True)
+        if not os.path.isdir(os.path.join(args.to, args.animal)):
+            raise SystemExit(f"There's no folder for {args.animal!r} in {args.to}.")
+        args.to = os.path.join(args.to, args.animal, "songbox")
+    args.src = args.src or DEFAULT_OUTDIR
 
     if not args.watch:
         try:
