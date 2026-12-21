@@ -35,7 +35,8 @@ from picamera2 import Picamera2
 from picamera2.encoders import H264Encoder, JpegEncoder
 from picamera2.outputs import FileOutput, Output, PyavOutput
 
-from threshold_recorder import CHUNK_SECONDS, DEFAULT_OUTDIR, SAMPLE_WIDTH, level_dbfs, meter, read_exactly, write_wav
+from threshold_recorder import (CHUNK_SECONDS, DEFAULT_OUTDIR, SAMPLE_WIDTH, level_dbfs, meter,
+                                read_exactly, start_upload, write_wav)
 
 
 def parse_args():
@@ -66,6 +67,11 @@ def parse_args():
                    help="Record in color (default is grayscale).")
     p.add_argument("--stream-port", type=int, default=8000,
                    help="Port for the live view web page; 0 turns it off. Default: 8000")
+    p.add_argument("--upload-to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
+                   help="Also copy clips to this folder (e.g. a mounted network "
+                        "drive) in the background. Default: $SONGBOX_UPLOAD_TO, if set")
+    p.add_argument("--delete-after-upload", action="store_true",
+                   help="Delete clips from the Pi once they're copied to --upload-to.")
     p.add_argument("--monitor", action="store_true",
                    help="Only show live sound levels (no recording), "
                         "to help choose a threshold.")
@@ -252,6 +258,7 @@ def main():
     camera = None
     if not args.monitor:
         os.makedirs(args.outdir, exist_ok=True)
+        finish_upload = start_upload(args)
         try:
             camera = Camera((width, height), args.fps, args.pre, args.color, args.stream_port)
         except Exception as e:
@@ -362,6 +369,7 @@ def main():
         mic.terminate()
         if camera:
             camera.close()
+            finish_upload()
         print("\nStopped.")
 
 

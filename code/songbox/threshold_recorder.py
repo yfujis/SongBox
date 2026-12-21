@@ -57,6 +57,11 @@ def parse_args():
                    help="Start a new file after this many seconds. Default: 300")
     p.add_argument("--outdir", default=DEFAULT_OUTDIR,
                    help="Folder to save clips in. Default: SongBox/data/recordings")
+    p.add_argument("--upload-to", default=os.environ.get("SONGBOX_UPLOAD_TO"),
+                   help="Also copy clips to this folder (e.g. a mounted network "
+                        "drive) in the background. Default: $SONGBOX_UPLOAD_TO, if set")
+    p.add_argument("--delete-after-upload", action="store_true",
+                   help="Delete clips from the Pi once they're copied to --upload-to.")
     p.add_argument("--monitor", action="store_true",
                    help="Only show live sound levels (no recording), "
                         "to help choose a threshold.")
@@ -118,6 +123,26 @@ def save_clip(chunks, start_time, rate, outdir, prefix):
     print(f"  saved {name} ({seconds:.1f} s)", flush=True)
 
 
+def start_upload(args):
+    """Start copying clips to --upload-to in the background, if it's set.
+    Returns a function to call when stopping."""
+    if not args.upload_to:
+        return lambda: None
+    from uploader import start_uploader
+    print(f"Copying clips to {args.upload_to}"
+          + (" and deleting them from the Pi" if args.delete_after_upload else ""))
+    stop = start_uploader(args.outdir, args.upload_to, delete=args.delete_after_upload)
+
+    def finish():
+        # Let clips that are still being saved finish, then do a last copy.
+        for t in threading.enumerate():
+            if t is not threading.current_thread() and not t.daemon:
+                t.join(60)
+        print("Copying the last clips...", flush=True)
+        stop()
+    return finish
+
+
 def main():
     args = parse_args()
     chunk_bytes = int(args.rate * CHUNK_SECONDS) * SAMPLE_WIDTH
@@ -129,6 +154,7 @@ def main():
 
     if not args.monitor:
         os.makedirs(args.outdir, exist_ok=True)
+        finish_upload = start_upload(args)
 
     # Stop cleanly (and save any clip in progress) on Ctrl+C or `kill`.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -213,6 +239,8 @@ def main():
             print()
             finish_clip()
         mic.terminate()
+        if not args.monitor:
+            finish_upload()
         print("\nStopped.")
 
 
